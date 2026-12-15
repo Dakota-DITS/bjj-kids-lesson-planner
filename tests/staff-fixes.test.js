@@ -68,4 +68,17 @@ assert.ok(math.includes("limit is 4:1."));
 assert.ok(css.includes("--ui-muted: #d6d3d1"));
 assert.ok(css.includes("background: #fecdd3"));
 
+assert.ok(app.includes("taught classes. The teacher decides."));
+assert.ok(app.includes("checked in, "));
+assert.ok(app.includes("Counts toward the stripe hint"));
+assert.ok(app.includes("Checked in, not marked taught"));
+assert.ok(app.includes("function reviewPresentSet("));
+assert.ok(app.includes("function dropReviewMarks("));
+assert.ok(app.includes('id="editClassBtn"'));
+assert.ok(app.includes("function startEditClass()"));
+assert.ok(staff.includes('id="editReturnBar"'));
+assert.ok(staff.includes('id="editReturnBtn"'));
+assert.ok(css.includes(".edit-return"));
+assert.equal(app.includes("reviewKidRows(tech.id, classKids)"), false, "absent kids stay out of technique rows");
+
 console.log("staff fixes checks passed");

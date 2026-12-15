@@ -286,7 +286,7 @@ async function main() {
     await page.waitForSelector("#progressView h2");
     const progress = await evalStable(page, () => document.getElementById("progressView").textContent);
     assert.ok(progress.includes("Combo class: 3–6 + 7–10"), progress.slice(0, 240));
-    assert.ok(progress.includes("1 of 8 classes"), progress);
+    assert.ok(progress.includes("1 of 8 taught classes"), progress);
 
     await evalStable(page, () => document.querySelector('#ageGroup button[data-group="upper"]').click());
     await page.waitForFunction(

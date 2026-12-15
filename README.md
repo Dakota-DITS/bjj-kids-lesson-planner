@@ -59,7 +59,7 @@ The roster, belts, stripes, class log, technique levels, and notes are stored on
 
 **Review** is for right after class. Tap who was here, tap a level (Introduced, Practicing, Can do it with help, Can do it on their own), and save. Saving marks that class taught. Kids who were there, and who did not already have a level, are marked Introduced.
 
-**Progress** shows coverage for the age group on screen, each kid's attendance, and a stripe hint. The teacher still decides when a stripe goes on the belt.
+**Progress** shows coverage for the age group on screen, each kid's attendance, and a stripe hint. The stripe hint counts taught classes, meaning classes saved in Review. A student page lists every check-in and marks which ones are taught. The teacher still decides when a stripe goes on the belt.
 
 **Check-in** scans a student card for the date you pick.
 

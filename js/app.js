@@ -69,6 +69,7 @@
     reviewDraft: null,
     reviewBaseline: null,
     reviewFocus: null,
+    editFromReview: false,
   };
 
   let cameraStream = null;
@@ -3466,7 +3467,14 @@ function sparringSection(plan) {
           skips[tech.id] = { reason: tech.skipReason, note: tech.skipNote || "" };
         }
       });
-      state.reviewDraft = { key, skips, offScript };
+      state.reviewDraft = {
+        key,
+        skips,
+        offScript,
+        present: null,
+        startAttended: entry && Array.isArray(entry.attended) ? entry.attended.slice() : [],
+        startTaught: Boolean(entry && entry.taught),
+      };
     }
   }
 
@@ -3627,6 +3635,103 @@ function sparringSection(plan) {
     }
   }
 
+  /* Who counts as here: a tap made this review, else the saved check-ins, else the whole class. */
+  function reviewPresentSet(entry, classKids, attendOverride) {
+    if (attendOverride) return attendOverride;
+    const draft = state.reviewDraft;
+    if (draft && Array.isArray(draft.present)) return new Set(draft.present);
+    const ids = entry && Array.isArray(entry.attended) ? entry.attended : [];
+    return new Set(ids.length ? ids : classKids.map((kid) => kid.id));
+  }
+
+  /* A kid who is not here must not keep marks from this review. Put back what the level was when the
+     review opened. If the saved class already had them, also undo the Introduced that save gave them. */
+  async function dropReviewMarks(kidId) {
+    const plan = state.plan;
+    const kid = state.roster.find((item) => item.id === kidId);
+    const draft = state.reviewDraft;
+    if (!plan || !plan.settings || !kid || !draft || isOwnRecord(kid)) return 0;
+    const date = plan.settings.date || "";
+    const age = plan.settings.ageGroup;
+    const wasSaved = draft.startTaught && draft.startAttended.includes(kidId);
+    const offIds = new Set((draft.offScript || []).map((item) => item.id));
+    const ids = techniquesOf(plan)
+      .filter((tech) => !skipIsActive(draft.skips[tech.id]))
+      .map((tech) => tech.id)
+      .concat([...offIds]);
+    let changed = 0;
+    for (const techId of ids) {
+      const base = state.reviewBaseline && state.reviewBaseline.levels[techId];
+      if (!base) continue;
+      const had = base[kidId] || "";
+      const now = (state.progress.levels[kidId] || {})[techId] || "";
+      const elsewhere = wasSaved && !offIds.has(techId) ? techniqueTaughtElsewhere(techId, kidId, date, age) : true;
+      const target = P.levelAfterSkip(now, had, elsewhere);
+      if (target === (P.canonicalLevel(now) || "")) continue;
+      await writeReviewLevel(kidId, techId, target);
+      changed += 1;
+    }
+    return changed;
+  }
+
+  async function toggleReviewAttend(kidId) {
+    const plan = state.plan;
+    if (!kidId || !plan || plan.mode !== "grace" || !state.reviewDraft) return;
+    const present = new Set([...document.querySelectorAll("#reviewView .chip.on")].map((btn) => btn.dataset.attend));
+    const nowHere = !present.has(kidId);
+    if (nowHere) present.add(kidId);
+    else present.delete(kidId);
+    state.reviewDraft.present = [...present];
+    renderReview(present);
+    if (nowHere) return;
+    try {
+      const changed = await dropReviewMarks(kidId);
+      if (changed) {
+        const kid = state.roster.find((item) => item.id === kidId);
+        toast(`Cleared the marks from this class for ${kid ? kid.name : "that student"}.`);
+        renderReview();
+      }
+    } catch (err) {
+      toast(err.message || "Could not clear that student's marks.");
+      resync().catch(() => {});
+    }
+  }
+
+  /* Edit class: the plan is the class. Send staff to the plan view with a bar that brings them back. */
+  function startEditClass() {
+    const plan = state.plan;
+    if (!plan || plan.mode !== "grace" || !plan.settings) {
+      toast("Build a class plan first.");
+      return;
+    }
+    if (state.reviewDraft) {
+      state.reviewDraft.present = [...document.querySelectorAll("#reviewView .chip.on")].map((btn) => btn.dataset.attend);
+    }
+    state.editFromReview = true;
+    setView("plan");
+    const bar = $("editReturnBar");
+    const tools = document.querySelector(".toolbar");
+    if (bar && tools) {
+      const lift = bar.getBoundingClientRect().height + 70;
+      window.scrollTo(0, Math.max(0, tools.getBoundingClientRect().top + window.scrollY - lift));
+    }
+  }
+
+  /* Coming back with a new date or age group is a different class. Carry what was typed into it
+     unless that class already has a saved record. */
+  function carryReviewDraft() {
+    state.editFromReview = false;
+    const plan = state.plan;
+    const draft = state.reviewDraft;
+    if (!plan || !plan.settings || !draft) return;
+    const key = reviewKey(plan.settings.date || "", plan.settings.ageGroup);
+    if (key === draft.key || classFor(plan.settings.date || "", plan.settings.ageGroup)) return;
+    draft.key = key;
+    draft.startAttended = [];
+    draft.startTaught = false;
+    state.reviewBaseline = null;
+  }
+
   function reviewKidRows(techId, classKids) {
     return classKids
       .map((kid) => {
@@ -3645,7 +3750,7 @@ function sparringSection(plan) {
   }
 
   function markAllHtml(tech) {
-    return `<div class="mark-all btn-row" role="group" aria-label="Mark every checked-in student for ${esc(tech.name)}">${P.LEVELS.map(
+    return `<div class="mark-all btn-row" role="group" aria-label="Mark every student who was here for ${esc(tech.name)}">${P.LEVELS.map(
       (id) =>
         `<button type="button" class="ghost" data-mark-all="${esc(id)}" data-tech="${esc(tech.id)}">Mark all ${esc(LEVEL_LABEL[id])}</button>`
     ).join("")}</div>`;
@@ -3803,14 +3908,14 @@ function sparringSection(plan) {
     const levels = state.progress.levels[kid.id] || {};
     const top = P.LEVELS[P.LEVELS.length - 1];
     const own = Object.values(levels).filter((level) => level === top).length;
-    const attended = state.progress.classes.filter(
-      (entry) => entry.taught && Array.isArray(entry.attended) && entry.attended.includes(kid.id)
-    ).length;
+    const entries = attendanceEntries(kid);
+    const attended = entries.filter((item) => item.taught).length;
     const needOwn = state.progress.stripe.own;
     const needAttend = state.progress.stripe.attend;
     return {
       own,
       attended,
+      checkedIn: entries.length,
       needOwn,
       needAttend,
       ready: own >= needOwn && attended >= needAttend,
@@ -3821,6 +3926,11 @@ function sparringSection(plan) {
 
   function setView(view) {
     if (state.program === "adult" && (view === "plan" || view === "review")) view = "progress";
+    if (state.editFromReview && view === "review") carryReviewDraft();
+    if (state.editFromReview && view !== "plan") state.editFromReview = false;
+    const editing = Boolean(state.editFromReview && view === "plan");
+    if ($("editReturnBar")) $("editReturnBar").classList.toggle("hidden", !editing);
+    document.body.classList.toggle("editing-class", editing);
     if (view !== "checkin") stopCamera();
     if (view !== "cards" && $("cardView")) {
       state.cardLayout = "";
@@ -3896,8 +4006,8 @@ function sparringSection(plan) {
     const classKids = P.sortByRank(state.roster).filter(
       (kid) => attendedIds.includes(kid.id) || P.kidFitsClass(kid.age, plan.settings.ageGroup)
     );
-    const attended =
-      attendOverride || new Set(attendedIds.length ? attendedIds : classKids.map((kid) => kid.id));
+    const attended = reviewPresentSet(entry, classKids, attendOverride);
+    const presentKids = classKids.filter((kid) => attended.has(kid.id));
     const chips = classKids.length
       ? classKids
           .map((kid) => {
@@ -3906,12 +4016,20 @@ function sparringSection(plan) {
           })
           .join("")
       : `<p>Add the roster, then check them in or tap who was here.</p>`;
+    const absent = classKids.length - presentKids.length;
+    const hereNote = !classKids.length
+      ? ""
+      : !presentKids.length
+        ? `<p class="hint here-note">Nobody is selected. Tap the kids who were here to mark their techniques.</p>`
+        : absent
+          ? `<p class="hint here-note">${absent} not selected. They are left off the technique lists and get no credit.</p>`
+          : "";
     const blocks = techs
       .map((tech) => {
         const skip = state.reviewDraft.skips[tech.id];
         const active = skipIsActive(skip);
         const mark = active ? `<span class="skip-mark">Skipped</span>` : "";
-        const body = active ? "" : `${markAllHtml(tech)}${reviewKidRows(tech.id, classKids)}`;
+        const body = active || !presentKids.length ? "" : `${markAllHtml(tech)}${reviewKidRows(tech.id, presentKids)}`;
         return `<article class="review-tech${active ? " is-skipped" : ""}">
           <h3>${esc(tech.name)}${tech.position ? ` · ${esc(tech.position)}` : ""}${mark}</h3>
           ${skipControlsHtml(tech, skip)}
@@ -3927,17 +4045,21 @@ function sparringSection(plan) {
     root.innerHTML = `
       <h2>Review class</h2>
       <p>Teacher ${esc(instructorName() || "the teacher")} · ${esc(classLabel(plan.settings.ageGroup))}${plan.theme ? ` · ${esc(plan.theme.reason)}` : ""}${date ? ` · ${esc(date)}` : ""}</p>
+      <div class="btn-row review-actions">
+        <button type="button" class="ghost" id="editClassBtn">Edit class</button>
+      </div>
       <div class="who-here">
         <h3>Who was here</h3>
         <div class="chip-row">${chips}</div>
       </div>
+      ${hereNote}
       ${blocks}
-      ${offScriptSectionHtml(classKids, age, new Set(techs.map((tech) => tech.id)))}
+      ${offScriptSectionHtml(presentKids, age, new Set(techs.map((tech) => tech.id)))}
       ${summary}
       <div class="btn-row">
         <button class="primary tap" type="button" id="saveClassBtn">Save class</button>
       </div>
-      <p class="hint">Save marks the class taught and sets Introduced for anyone still blank. A higher level you already tapped stays. Skipped techniques do not move progress.</p>`;
+      <p class="hint">Save marks the class taught and sets Introduced for anyone still blank who was here. A higher level you already tapped stays. Skipped techniques do not move progress.</p>`;
     restoreReviewFocus();
   }
 
@@ -3986,6 +4108,11 @@ function sparringSection(plan) {
         });
       });
       toast("Class saved. Taught techniques are at least Introduced. Skipped ones stay off progress.");
+      if (state.reviewDraft) {
+        state.reviewDraft.present = null;
+        state.reviewDraft.startAttended = [...keep];
+        state.reviewDraft.startTaught = true;
+      }
       if (state.plan) renderPlan();
       renderReview(keep);
     } catch (err) {
@@ -4367,6 +4494,20 @@ function sparringSection(plan) {
       .reverse();
   }
 
+  /* One row per class date this kid was checked in to, newest first. taught is true when
+     a class saved on that date counts toward the stripe hint. */
+  function attendanceEntries(person) {
+    if (!person) return [];
+    const byDate = new Map();
+    (state.progress.classes || []).forEach((entry) => {
+      if (!entry || !entry.date || !Array.isArray(entry.attended) || !entry.attended.includes(person.id)) return;
+      byDate.set(entry.date, Boolean(byDate.get(entry.date) || entry.taught));
+    });
+    return [...byDate.entries()]
+      .map(([date, taught]) => ({ date, taught }))
+      .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  }
+
   async function saveAttendance(person, date, present) {
     if (!person || !date) {
       toast("Choose a class date.");
@@ -4644,7 +4785,7 @@ function sparringSection(plan) {
       const stats = kidTechniqueStats(person);
       const hint = stripeHint(person);
       count = `${stats.mastered}/${stats.total} techniques`;
-      sub = `${hint.attended} of ${hint.needAttend} classes`;
+      sub = `${hint.attended} of ${hint.needAttend} taught classes`;
     }
     return `<button type="button" class="roster-row" data-open-student="${esc(person.id)}">
       <span class="roster-main"><span class="roster-name">${esc(person.name)}</span><span class="roster-meta">${esc(belt)}</span></span>
@@ -4765,8 +4906,8 @@ function sparringSection(plan) {
     const hint = stripeHint(kid);
     const topLabel = LEVEL_LABEL[progressTopStage()];
     const hintText = hint.ready
-      ? `Stripe hint: meets ${hint.needOwn} ${topLabel} and ${hint.needAttend} classes. The teacher still decides.`
-      : `Stripe hint: ${hint.own} of ${hint.needOwn} ${topLabel}, ${hint.attended} of ${hint.needAttend} classes. The teacher decides.`;
+      ? `Stripe hint: meets ${hint.needOwn} ${topLabel} and ${hint.needAttend} taught classes. The teacher still decides.`
+      : `Stripe hint: ${hint.own} of ${hint.needOwn} ${topLabel}, ${hint.attended} of ${hint.needAttend} taught classes. The teacher decides.`;
     const promo = typeof P.promotionHint === "function" ? P.promotionHint(kid) : null;
     return `${promo ? `<p class="belt-promo${promo.ready ? " ready" : ""}">${esc(promo.text)}</p>` : ""}
       <p>${esc(hintText)}</p>
@@ -4802,18 +4943,35 @@ function sparringSection(plan) {
   }
 
   function attendanceEditorHtml(person) {
-    const dates = attendanceDates(person);
+    const adult = person.program === "adult";
+    const rows = adult
+      ? attendanceDates(person).map((date) => ({ date, taught: null }))
+      : attendanceEntries(person);
+    const taughtCount = rows.filter((row) => row.taught).length;
     const own = isOwnRecord(person);
-    const items = dates.length
-      ? dates
-          .map((date) => {
+    const items = rows.length
+      ? rows
+          .map((row) => {
+            const date = row.date;
             const remove = own
               ? ""
               : `<button type="button" class="ghost" data-attend-remove="${esc(date)}" data-attend-student="${esc(person.id)}">Remove</button>`;
-            return `<li><span>${esc(date)}</span>${remove}</li>`;
+            const tag =
+              row.taught === null
+                ? ""
+                : row.taught
+                  ? `<small class="attend-tag counts">Counts toward the stripe hint</small>`
+                  : `<small class="attend-tag pending">Checked in, not marked taught</small>`;
+            return `<li><span class="attend-main"><span class="attend-date">${esc(date)}</span>${tag}</span>${remove}</li>`;
           })
           .join("")
       : "<li>No check-ins yet.</li>";
+    const summary = adult
+      ? `${rows.length} ${rows.length === 1 ? "class" : "classes"} attended.`
+      : `${rows.length} checked in, ${taughtCount} marked taught.`;
+    const note = adult
+      ? ""
+      : `<p class="hint">Only taught classes count toward the stripe hint. A class becomes taught when it is saved in Review.</p>`;
     const form = own
       ? ""
       : `<div class="attendance-add btn-grid">
@@ -4822,7 +4980,8 @@ function sparringSection(plan) {
         </div>`;
     return `<section class="attendance-edit">
       <h3>Attendance</h3>
-      <p class="hint">${esc(String(dates.length))} ${dates.length === 1 ? "class" : "classes"} attended.</p>
+      <p class="hint">${esc(summary)}</p>
+      ${note}
       <ul>${items}</ul>
       ${form}
     </section>`;
@@ -4975,11 +5134,11 @@ function sparringSection(plan) {
       <img class="sheet-logo" src="${esc(LOGO)}" alt="Grace Jiu-Jitsu" />
       <h2>${esc(kid.name)}</h2>
       <p>${esc(groupText(group, kid.age))} · ${esc(P.beltLabel(kid.belt))} · ${esc(stripeText(kid))}</p>
-      <p>${dates.length} classes${dates.length ? `: ${esc(dates.join(", "))}` : ""}</p>
+      <p>${dates.length} checked in, ${hint.attended} taught${dates.length ? `: ${esc(dates.join(", "))}` : ""}</p>
           <p>${esc(
         hint.ready
           ? "Stripe hint: the numbers you set are met. The teacher decides."
-          : `Stripe hint: ${hint.own} of ${hint.needOwn} ${LEVEL_LABEL[P.LEVELS[P.LEVELS.length - 1]]}, ${hint.attended} of ${hint.needAttend} classes.`
+          : `Stripe hint: ${hint.own} of ${hint.needOwn} ${LEVEL_LABEL[P.LEVELS[P.LEVELS.length - 1]]}, ${hint.attended} of ${hint.needAttend} taught classes.`
       )}</p>
       ${body || "<p>No techniques logged yet.</p>"}
       ${state.progress.notes[kid.id] ? `<p><strong>Notes.</strong> ${esc(state.progress.notes[kid.id])}</p>` : ""}
@@ -6502,6 +6661,14 @@ function sparringSection(plan) {
       window.addEventListener("afterprint", finish);
       window.print();
     });
+    if ($("editReturnBtn")) $("editReturnBtn").addEventListener("click", () => setView("review"));
+    if ($("editReturnMenu")) {
+      $("editReturnMenu").addEventListener("click", () => {
+        document.body.classList.add("menu-open");
+        if ($("menuToggle")) $("menuToggle").setAttribute("aria-expanded", "true");
+        if ($("sidebar")) $("sidebar").focus();
+      });
+    }
     $("editToggle").addEventListener("click", () => {
       state.showItemShuffle = !state.showItemShuffle;
       $("editToggle").textContent = state.showItemShuffle ? "Hide shuffle on items" : "Show shuffle on items";
@@ -6963,7 +7130,11 @@ function sparringSection(plan) {
     $("reviewView").addEventListener("click", (event) => {
       const attend = event.target.closest("[data-attend]");
       if (attend) {
-        attend.classList.toggle("on");
+        toggleReviewAttend(attend.dataset.attend);
+        return;
+      }
+      if (event.target.closest("#editClassBtn")) {
+        startEditClass();
         return;
       }
       const undo = event.target.closest("[data-undo-skip]");

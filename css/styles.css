@@ -1695,7 +1695,8 @@ body.program-adult #extraClassForm.admin-only { display: block !important; }
   background: var(--paper-screen);
   padding: 4px 0 8px;
 }
-body[data-staff-view="review"] .stage { overflow: visible; }
+body[data-staff-view="review"] .stage,
+body.editing-class .stage { overflow: visible; }
 @media (max-width: 860px) {
   #reviewView .who-here { top: 60px; }
 }
@@ -2597,3 +2598,32 @@ body.program-adult #viewSwitch button[data-view="review"] { display: none; }
     height: 18px;
   }
 }
+
+/* Review: edit the class, and stripe wording in the attendance list */
+#reviewView .review-actions { margin: 4px 0 8px; }
+#reviewView .here-note { margin: 6px 0 0; }
+.edit-return {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 2px solid #92400e;
+  border-radius: 10px;
+  background: #fffbeb;
+  color: #1c1917;
+}
+.edit-return p { margin: 0 0 8px; overflow-wrap: anywhere; }
+.edit-return .btn-row { margin: 0; }
+.edit-return .ghost { color: #1c1917; background: #fff; border: 1px solid #78716c; }
+@media (min-width: 861px) {
+  .edit-return .edit-return-menu { display: none; }
+}
+@media (max-width: 860px) {
+  .edit-return { top: 60px; }
+}
+.attendance-edit .attend-main { display: grid; gap: 2px; min-width: 0; flex: 1 1 10rem; }
+.attendance-edit .attend-date { font-weight: 700; }
+.attendance-edit .attend-tag { font-size: 0.85rem; overflow-wrap: anywhere; }
+.attendance-edit .attend-tag.counts { color: #166534; }
+.attendance-edit .attend-tag.pending { color: #92400e; }

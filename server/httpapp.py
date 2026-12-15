@@ -3489,7 +3489,7 @@ class Api:
             conn.execute(
                 """
                 INSERT INTO classes (id, date, age_group, theme, theme_label, techniques, game, attended, taught)
-                VALUES (?, ?, ?, '', '', '[]', '', ?, 1)
+                VALUES (?, ?, ?, '', '', '[]', '', ?, 0)
                 """,
                 (cid, date, age_group, json.dumps([sid])),
             )
