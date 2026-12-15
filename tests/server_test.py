@@ -3690,7 +3690,7 @@ class ApiTest(unittest.TestCase):
             self.assertEqual(status, 200, kid_added)
             self.assertIn(past, kid_added["dates"])
             saved_class = next(row for row in kid_added["classes"] if row["date"] == past and kid["id"] in row["attended"])
-            self.assertTrue(saved_class["taught"])
+            self.assertFalse(saved_class["taught"], "a manual check-in is not a taught class until the class is saved in Review")
             self.assertEqual(saved_class["ageGroup"], "upper")
             status, kid_card = guest.call(
                 "POST",
