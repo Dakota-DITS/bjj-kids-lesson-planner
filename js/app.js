@@ -2855,6 +2855,28 @@ function sparringSection(plan) {
     return allActivities().find((activity) => activity.id === id);
   }
 
+  /* Custom activities live only in the browser that made them, but saved classes keep each
+     technique's name on the server. Use that name when this browser has no copy, and never
+     show a raw id. */
+  function loggedTechnique(id) {
+    const classes = (state.progress && state.progress.classes) || [];
+    for (let i = classes.length - 1; i >= 0; i -= 1) {
+      const techs = (classes[i] && classes[i].techniques) || [];
+      for (const tech of techs) {
+        if (tech && tech.id === id && typeof tech.name === "string" && tech.name.trim()) return tech;
+      }
+    }
+    return null;
+  }
+
+  function techniqueInfo(id) {
+    const act = findActivity(id);
+    if (act && act.name) return { name: act.name, position: act.position || "" };
+    const logged = loggedTechnique(id);
+    if (logged) return { name: logged.name.trim(), position: logged.position || "" };
+    return { name: "(removed activity)", position: "" };
+  }
+
   function blockKey(section) {
     return section === "game" || section === "games" ? "games" : section;
   }
@@ -4243,9 +4265,9 @@ function sparringSection(plan) {
     const techIds = [...new Set(Object.keys(levels).concat(drafts))];
     const rows = techIds
       .map((techId) => {
-        const act = findActivity(techId);
-        const name = act?.name || techId;
-        const where = act?.position || "";
+        const info = techniqueInfo(techId);
+        const name = info.name;
+        const where = info.position;
         return `<div class="kid-block"><strong>${esc(name)}${where ? ` · ${esc(where)}` : ""}</strong><div class="level-row">${progressLevelButtons(
           kid.id,
           techId,
@@ -4643,11 +4665,11 @@ function sparringSection(plan) {
     });
     Object.keys(levels).forEach((id) => {
       if (seen.has(id)) return;
-      const act = findActivity(id);
+      const info = techniqueInfo(id);
       moves.push({
         id,
-        name: (act && act.name) || id,
-        group: (act && act.position) || "Logged",
+        name: info.name,
+        group: info.position || "Logged",
         stage: P.canonicalLevel(levels[id]) || "",
       });
     });
@@ -5119,10 +5141,10 @@ function sparringSection(plan) {
     const levels = state.progress.levels[kid.id] || {};
     const groups = {};
     Object.entries(levels).forEach(([techId, level]) => {
-      const act = findActivity(techId);
-      const position = act?.position || "Other";
+      const info = techniqueInfo(techId);
+      const position = info.position || "Other";
       groups[position] = groups[position] || [];
-      groups[position].push(`<li>${esc(act?.name || techId)} — ${esc(LEVEL_LABEL[level] || level)}</li>`);
+      groups[position].push(`<li>${esc(info.name)} — ${esc(LEVEL_LABEL[level] || level)}</li>`);
     });
     const body = Object.entries(groups)
       .map(([position, lines]) => `<h3>${esc(position)}</h3><ul>${lines.join("")}</ul>`)
